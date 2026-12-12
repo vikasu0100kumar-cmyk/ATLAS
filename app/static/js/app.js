@@ -145,9 +145,7 @@ const post = (path, data) => api(path, {
 function dateLabel(value) {
 
     if (!value) return "—";
-
-    const d = new Date(value);
-
+        const d = new Date(value);
     return Number.isNaN(d.getTime())
         ? "—"
         : d.toLocaleString();
