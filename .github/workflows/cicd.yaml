@@ -1,0 +1,449 @@
+name: Atlas Enterprise AI CI/CD
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - README.md
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: atlas-deployment
+  cancel-in-progress: false
+
+jobs:
+
+  # ==========================================
+  # 1. CONTINUOUS INTEGRATION
+  # ==========================================
+
+  integration:
+    name: Continuous Integration
+    runs-on: ubuntu-latest
+
+    steps:
+
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Check Python Syntax
+        run: |
+          python -m compileall -q app worker scripts
+
+      - name: Check JavaScript Syntax
+        run: |
+          node --check app/static/js/app.js
+
+
+  # ==========================================
+  # 2. CONTINUOUS DELIVERY
+  # BUILD AND PUSH DOCKER IMAGE TO ECR
+  # ==========================================
+
+  build-and-push-ecr-image:
+
+    name: Continuous Delivery
+    needs: integration
+    runs-on: ubuntu-latest
+    environment: production
+
+    outputs:
+      image: ${{ steps.build-image.outputs.image }}
+
+    steps:
+
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ secrets.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and Push Docker Image
+        id: build-image
+
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          ECR_REPOSITORY: ${{ secrets.ECR_REPOSITORY_NAME }}
+          IMAGE_TAG: ${{ github.sha }}
+
+        run: |
+          set -euo pipefail
+
+          test -n "$ECR_REGISTRY"
+          test -n "$ECR_REPOSITORY"
+
+          IMAGE="$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
+
+          echo "Building Docker image..."
+
+          docker build \
+            --tag "$IMAGE" \
+            .
+
+          echo "Pushing Docker image to Amazon ECR..."
+
+          docker push "$IMAGE"
+
+          echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
+
+          echo "Docker image pushed successfully"
+
+
+  # ==========================================
+  # 3. CONTINUOUS DEPLOYMENT
+  # DEPLOY ON AMAZON EC2
+  # ==========================================
+
+  continuous-deployment:
+
+    name: Continuous Deployment
+    needs: build-and-push-ecr-image
+
+    runs-on: [self-hosted, linux, x64, atlas-ec2]
+
+    environment: production
+
+    env:
+
+      IMAGE: ${{ needs.build-and-push-ecr-image.outputs.image }}
+
+      # AWS
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      AWS_REGION: ${{ secrets.AWS_REGION }}
+      AWS_DEFAULT_REGION: ${{ secrets.AWS_REGION }}
+
+      S3_BUCKET: ${{ secrets.S3_BUCKET }}
+
+      # OpenAI
+      MODEL_PROVIDER: openai
+
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      OPENAI_EMBED_MODEL: text-embedding-3-small
+      OPENAI_CHAT_MODEL: gpt-4o-mini
+
+      EMBED_DIM: "1024"
+
+      # Pinecone
+      PINECONE_API_KEY: ${{ secrets.PINECONE_API_KEY }}
+      PINECONE_INDEX_NAME: atlas
+      PINECONE_CLOUD: aws
+      PINECONE_REGION: us-east-1
+      PINECONE_READY_TIMEOUT: "180"
+
+      # PostgreSQL
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+
+      # RIUS Observability
+      RIUS_API_KEY: ${{ secrets.RIUS_API_KEY }}
+      RIUS_SERVICE_NAME: atlas
+      RIUS_DISABLED: "false"
+      RIUS_CAPTURE_CONTENT: "false"
+
+      # Application Configuration
+      HITL_ENABLED: "true"
+      MEMORY_TURNS: "6"
+      MIN_RELEVANCE: "0.25"
+      MAX_UPLOAD_BYTES: "10485760"
+
+    steps:
+
+      # ----------------------------------------
+      # VALIDATE APPLICATION CONFIGURATION
+      # ----------------------------------------
+
+      - name: Validate Application Secrets
+
+        run: |
+          set -euo pipefail
+
+          REQUIRED=(
+            AWS_ACCESS_KEY_ID
+            AWS_SECRET_ACCESS_KEY
+            AWS_REGION
+            S3_BUCKET
+            OPENAI_API_KEY
+            OPENAI_EMBED_MODEL
+            OPENAI_CHAT_MODEL
+            EMBED_DIM
+            PINECONE_API_KEY
+            PINECONE_INDEX_NAME
+            PINECONE_CLOUD
+            PINECONE_REGION
+            PINECONE_READY_TIMEOUT
+            DATABASE_URL
+            RIUS_API_KEY
+            RIUS_SERVICE_NAME
+            RIUS_DISABLED
+            RIUS_CAPTURE_CONTENT
+            HITL_ENABLED
+            MEMORY_TURNS
+          )
+
+          for name in "${REQUIRED[@]}"; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::Missing configuration: $name"
+              exit 1
+            fi
+          done
+
+          echo "All required application configurations are available"
+
+
+      # ----------------------------------------
+      # AWS AUTHENTICATION
+      # ----------------------------------------
+
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ secrets.AWS_REGION }}
+
+
+      # ----------------------------------------
+      # ECR AUTHENTICATION
+      # ----------------------------------------
+
+      - name: Login to Amazon ECR
+        uses: aws-actions/amazon-ecr-login@v2
+
+
+      # ----------------------------------------
+      # PULL DOCKER IMAGE
+      # ----------------------------------------
+
+      - name: Pull Docker Image
+
+        run: |
+          set -euo pipefail
+
+          test -n "$IMAGE"
+
+          echo "Pulling Docker image..."
+
+          docker pull "$IMAGE"
+
+          echo "Docker image pulled successfully"
+
+
+      # ----------------------------------------
+      # DEPLOY NEW CONTAINER WITH ROLLBACK
+      # ----------------------------------------
+
+      - name: Deploy Atlas Container
+
+        run: |
+          set -euo pipefail
+
+          CONTAINER="atlas-enterprise-ai"
+          BACKUP="atlas-enterprise-ai-backup"
+
+          HAD_PREVIOUS=false
+
+          rollback() {
+
+            echo "::error::Deployment failed. Attempting rollback..."
+
+            docker logs --tail 100 "$CONTAINER" || true
+
+            docker rm -f "$CONTAINER" || true
+
+            if [ "$HAD_PREVIOUS" = true ]; then
+
+              docker rename "$BACKUP" "$CONTAINER"
+
+              docker start "$CONTAINER"
+
+              echo "Previous container restored"
+
+            else
+
+              echo "No previous container available"
+
+            fi
+          }
+
+          # Prevent overwriting a backup from an earlier deployment
+
+          if docker container inspect "$BACKUP" > /dev/null 2>&1; then
+            echo "::error::Existing backup container found. Inspect it before redeploying."
+            exit 1
+          fi
+
+          # Preserve the previous container
+
+          if docker container inspect "$CONTAINER" > /dev/null 2>&1; then
+
+            echo "Preserving previous container..."
+
+            docker stop "$CONTAINER"
+
+            docker rename "$CONTAINER" "$BACKUP"
+
+            HAD_PREVIOUS=true
+
+          fi
+
+          # Start the new container
+
+          echo "Starting new Atlas container..."
+
+          if ! docker run -d \
+            --name "$CONTAINER" \
+            --restart unless-stopped \
+            -e AWS_ACCESS_KEY_ID \
+            -e AWS_SECRET_ACCESS_KEY \
+            -e AWS_REGION \
+            -e AWS_DEFAULT_REGION \
+            -e S3_BUCKET \
+            -e MODEL_PROVIDER \
+            -e OPENAI_API_KEY \
+            -e OPENAI_EMBED_MODEL \
+            -e OPENAI_CHAT_MODEL \
+            -e EMBED_DIM \
+            -e PINECONE_API_KEY \
+            -e PINECONE_INDEX_NAME \
+            -e PINECONE_CLOUD \
+            -e PINECONE_REGION \
+            -e PINECONE_READY_TIMEOUT \
+            -e DATABASE_URL \
+            -e RIUS_API_KEY \
+            -e RIUS_SERVICE_NAME \
+            -e RIUS_DISABLED \
+            -e RIUS_CAPTURE_CONTENT \
+            -e HITL_ENABLED \
+            -e MEMORY_TURNS \
+            -e MIN_RELEVANCE \
+            -e MAX_UPLOAD_BYTES \
+            -p 127.0.0.1:8000:8000 \
+            "$IMAGE"; then
+
+            rollback
+            exit 1
+
+          fi
+
+          # Wait for application readiness
+
+          HEALTHY=false
+
+          for attempt in $(seq 1 20); do
+
+            echo "Health check attempt $attempt/20"
+
+            if curl \
+              --fail \
+              --silent \
+              --show-error \
+              --max-time 5 \
+              http://127.0.0.1:8000/health/ready \
+              > /dev/null; then
+
+              HEALTHY=true
+
+              break
+
+            fi
+
+            sleep 3
+
+          done
+
+          # Rollback if application is unhealthy
+
+          if [ "$HEALTHY" != true ]; then
+
+            rollback
+            exit 1
+
+          fi
+
+          # Verify frontend
+
+          if ! curl \
+            --fail \
+            --silent \
+            --show-error \
+            --max-time 10 \
+            http://127.0.0.1:8000/ \
+            > /dev/null; then
+
+            rollback
+            exit 1
+
+          fi
+
+          echo "Atlas Enterprise AI deployed successfully"
+
+          # Remove previous container only after successful deployment
+
+          if [ "$HAD_PREVIOUS" = true ]; then
+
+            docker rm "$BACKUP"
+
+          fi
+
+
+      # ----------------------------------------
+      # VERIFY DEPLOYMENT
+      # ----------------------------------------
+
+      - name: Verify Deployment
+
+        run: |
+          set -euo pipefail
+
+          docker ps \
+            --filter "name=atlas-enterprise-ai"
+
+          echo "Checking application liveness..."
+
+          curl \
+            --fail \
+            --silent \
+            --show-error \
+            http://127.0.0.1:8000/health/live
+
+          echo ""
+
+          echo "Checking application readiness..."
+
+          curl \
+            --fail \
+            --silent \
+            --show-error \
+            http://127.0.0.1:8000/health/ready
+
+          echo ""
+
+          echo "Deployment verification completed"
+
+
+      # ----------------------------------------
+      # CLEANUP
+      # ----------------------------------------
+
+      - name: Clean Unused Docker Images
+
+        run: |
+          docker image prune -f

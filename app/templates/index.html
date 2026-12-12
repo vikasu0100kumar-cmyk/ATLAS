@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="ATLAS enterprise knowledge assistant">
+<title>ATLAS — Knowledge workspace</title>
+<link rel="stylesheet" href="/static/css/styles.css?v=atlas-4">
+</head>
+<body>
+<div class="shell">
+  <aside class="sidebar" id="sidebar">
+    <a class="logo" href="/" aria-label="Atlas home"><span class="brand-icon">✦</span><span>ATLAS<small>KNOWLEDGE WORKSPACE</small></span></a>
+    <button id="newChat" class="new-chat" type="button"><span>＋</span> New conversation</button>
+    <div class="eyebrow">WORKSPACE</div>
+    <nav aria-label="Workspace navigation">
+      <button class="nav active" id="chatTab" aria-controls="chatView" aria-current="page"><span class="nav-icon">◈</span> Knowledge chat</button>
+      <button class="nav" id="docsTab" aria-controls="docsView"><span class="nav-icon">▤</span> Documents</button>
+      <button class="nav" id="approvalTab" aria-controls="approvalView"><span class="nav-icon">✓</span> Approvals</button>
+      <button class="nav" id="adminTab" aria-controls="adminView"><span class="nav-icon">◫</span> Metrics</button>
+    </nav>
+    <div class="sidebottom"><div class="workspace"><span class="avatar">A</span><div><strong>Atlas workspace</strong><small>Single-workspace demo · No login</small></div></div><div class="side-note">Use non-sensitive demo documents only.</div></div>
+  </aside>
+  <main>
+    <header class="topbar"><div class="header-title"><button id="menuToggle" class="icon-button mobile-menu" aria-label="Toggle navigation" aria-expanded="false" type="button">☰</button><div><div class="eyebrow breadcrumb">WORKSPACE / <span id="breadcrumb">KNOWLEDGE</span></div><h1 id="heading">Knowledge chat</h1></div></div><div class="pill"><span class="status-dot"></span>{{ provider | default('OpenAI') }} powered</div></header>
+    <section id="chatView" class="panel chat-panel" aria-labelledby="heading">
+      <div class="chat-top"><span><span class="status-dot"></span> Knowledge assistant</span><span class="model-label">{{ chat_model | default('gpt-4o-mini') }}</span></div>
+      <div id="chatScroll" class="chat-scroll">
+        <div class="hero" id="welcome"><div class="spark">✦</div><div class="eyebrow">YOUR ORGANIZATION'S KNOWLEDGE</div><h2>Find answers.<br><span>Find the evidence.</span></h2><p>Ask about your approved documents. Atlas retrieves relevant passages and generates grounded answers with sources.</p><div class="suggestions"><button type="button" data-q="What is our leave policy?"><span>01 / PEOPLE</span><strong>Leave policy</strong><small>Find employee leave guidelines ↗</small></button><button type="button" data-q="Summarize the onboarding process"><span>02 / OPERATIONS</span><strong>Onboarding</strong><small>Understand the process ↗</small></button><button type="button" data-q="What are the IT security rules?"><span>03 / SECURITY</span><strong>IT security</strong><small>Explore approved policies ↗</small></button></div></div>
+        <div id="messages" role="log" aria-live="polite" aria-relevant="additions text"></div>
+      </div>
+      <div class="composer-area"><form id="chatForm" class="composer"><label class="sr-only" for="question">Ask a question</label><textarea id="question" rows="2" minlength="3" maxlength="2000" placeholder="Ask a question about your documents…" required></textarea><div class="composer-bottom"><span id="charCount">0 / 2000</span><button type="submit" id="sendButton" class="primary">Send <span>↑</span></button></div></form><div class="hint">Enter to send · Shift + Enter for a new line · Verify source passages before acting.</div></div>
+    </section>
+    <section id="docsView" class="panel page-panel hidden" aria-labelledby="heading">
+      <div class="section-header"><div><div class="eyebrow">DOCUMENT INGESTION</div><h2>Knowledge library</h2><p>Upload approved documents to build your searchable knowledge base.</p></div><button type="button" id="refreshDocs" class="secondary">↻ Refresh</button></div>
+      <form id="uploadForm" class="upload-zone"><div class="upload-icon">⇧</div><h3>Add a document</h3><p>PDF, DOCX, TXT or Markdown · up to 10 MiB</p><label for="file" class="file-picker">Choose file</label><input id="file" type="file" accept=".pdf,.docx,.txt,.md" required><div id="fileName" class="muted">No file selected</div><button type="submit" id="uploadButton" class="primary">Upload &amp; index</button><div id="uploadProgress" class="upload-progress hidden" role="status"></div></form>
+      <div class="library-head"><h3>Documents</h3><input id="docFilter" type="search" placeholder="Filter documents…" aria-label="Filter documents"></div><div id="docs" aria-live="polite"></div>
+    </section>
+    <section id="approvalView" class="panel page-panel hidden" aria-labelledby="heading"><div class="section-header"><div><div class="eyebrow">HUMAN IN THE LOOP</div><h2>Approval requests</h2><p>Review requests requiring administrator approval. Decisions are recorded only; no action is executed automatically.</p></div><button type="button" id="refreshApprovals" class="secondary">↻ Refresh</button></div><div id="approvalSummary" class="summary" role="status"></div><div id="approvalList" aria-live="polite"></div></section>
+    <section id="adminView" class="panel page-panel hidden" aria-labelledby="heading"><div class="section-header"><div><div class="eyebrow">OPERATIONS</div><h2>Workspace overview</h2><p>Document processing, user feedback and guardrail activity.</p></div><button type="button" id="refreshMetrics" class="secondary">↻ Refresh</button></div><div id="metrics" class="metric-grid" aria-live="polite"></div><div class="dashboard-grid"><div class="dashboard-card"><h3>Guardrail events</h3><div id="guardrailMetrics" aria-live="polite"></div></div><div class="dashboard-card"><h3>AI configuration</h3><dl class="config-list"><dt>Provider</dt><dd>{{ provider | default('OpenAI') }}</dd><dt>Chat model</dt><dd>{{ chat_model | default('gpt-4o-mini') }}</dd><dt>Embeddings</dt><dd>{{ embedding_model | default('text-embedding-3-small') }}</dd><dt>Vector storage</dt><dd>Pinecone</dd><dt>Object storage</dt><dd>Amazon S3 · {{ region | default('ap-southeast-2') }}</dd><dt>Database</dt><dd>PostgreSQL</dd><dt>Orchestration</dt><dd>LangGraph</dd><dt>Observability</dt><dd>RIUS</dd></dl></div></div></section>
+    <div id="toast" role="status" aria-live="polite" class="toast hidden"></div>
+  </main>
+</div>
+<script src="/static/js/app.js?v=atlas-4" defer></script>
+</body></html>
